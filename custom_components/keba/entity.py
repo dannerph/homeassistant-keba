@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -10,10 +11,18 @@ from keba_kecontact.charging_station import ChargingStation
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity, EntityDescription
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+# keba_kecontact requests report 2, 3 and 100 one after another every 5 s (every
+# second for a while after a command), and every answer calls all callbacks of
+# the charging station. Writing an unchanged state at most once per second still
+# reports it once per request cycle. That keeps last_reported current, which
+# helpers like the Riemann sum integral use for the time since the last value.
+UNCHANGED_STATE_WRITE_INTERVAL = timedelta(seconds=1)
 
 
 class KebaBaseEntity(Entity):
@@ -45,8 +54,9 @@ class KebaBaseEntity(Entity):
             configuration_url=cs_info.webconfigurl,
         )
 
-        # What was last written to the state machine by update_callback
+        # What update_callback last wrote to the state machine, and when
         self._written_state: tuple[Any, ...] | None = None
+        self._written_at: datetime | None = None
 
     @callback
     def _async_update_attrs(self) -> None:
@@ -78,7 +88,7 @@ class KebaBaseEntity(Entity):
 
     @callback
     def update_callback(self, *args: Any) -> None:
-        """Write the state if the received data changed it.
+        """Write the state if it changed, or once per request cycle if not.
 
         Called by keba_kecontact in the event loop for every datagram of the
         charging station.
@@ -86,10 +96,16 @@ class KebaBaseEntity(Entity):
         try:
             self._async_update_attrs()
             snapshot = self._async_state_snapshot()
-            if snapshot == self._written_state:
+            now = dt_util.utcnow()
+            if (
+                snapshot == self._written_state
+                and self._written_at is not None
+                and now - self._written_at < UNCHANGED_STATE_WRITE_INTERVAL
+            ):
                 return
             self.async_write_ha_state()
             self._written_state = snapshot
+            self._written_at = now
         except Exception:
             # Do not stop the remaining callbacks of the charging station
             _LOGGER.exception("Update for %s fails", self.entity_id)

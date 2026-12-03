@@ -11,6 +11,7 @@ import pytest
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.keba.const import DOMAIN
 from custom_components.keba.sensor import KebaSensor
@@ -89,38 +90,80 @@ async def test_changes_are_written_while_the_datagram_is_handled(
     assert hass.states.get(AUTHENTICATION).state == "locked"
 
 
-async def test_unchanged_data_is_not_written(
+async def test_unchanged_states_are_written_once_per_cycle(
     hass: HomeAssistant,
-    charging_station: ChargingStation,
     freezer: FrozenDateTimeFactory,
+    charging_station: ChargingStation,
 ) -> None:
-    """Test repeated reports do not write the entities again."""
-    before = last_reported(hass)
-
+    """Test unchanged states are written once per request cycle, not per report."""
     freezer.tick(timedelta(seconds=5))
-    # Only the uptime changes, which no entity enabled by default shows
+    before = last_reported(hass)
+    # Next cycle: only the uptime changes, which no entity enabled by default shows
     await receive(charging_station, REPORT_2, Sec=1005)
+    assert reported_since(hass, before) == set(before)
+
+    before = last_reported(hass)
+    freezer.tick(timedelta(seconds=0.1))
     await receive(charging_station, REPORT_3, Sec=1005)
     await hass.async_block_till_done()
-
     assert reported_since(hass, before) == set()
 
 
-async def test_only_changed_entities_are_written(
+async def test_only_changed_entities_are_written_within_a_cycle(
     hass: HomeAssistant,
-    charging_station: ChargingStation,
     freezer: FrozenDateTimeFactory,
+    charging_station: ChargingStation,
 ) -> None:
-    """Test a report only writes the entities whose state it changed."""
+    """Test a report in the same cycle only writes the entities it changed."""
+    freezer.tick(timedelta(seconds=5))
+    await receive(charging_station, REPORT_2, Sec=1005)
     before = last_reported(hass)
 
-    freezer.tick(timedelta(seconds=5))
+    freezer.tick(timedelta(seconds=0.1))
     await receive(charging_station, REPORT_3_CHARGING)
     await hass.async_block_till_done()
 
     assert reported_since(hass, before) == {POWER, SESSION_ENERGY}
     assert hass.states.get(POWER).state == "11.0"
     assert hass.states.get(SESSION_ENERGY).state == "1.2345"
+
+
+async def test_riemann_sum_after_unchanged_power(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    charging_station: ChargingStation,
+) -> None:
+    """Test a Riemann sum of the power adds no energy for an idle period.
+
+    The integral takes the time since last_reported of the previous value. Without
+    writing the unchanged 0 kW, the jump to 11 kW after 10 idle minutes would add
+    10 min * (0 + 11) / 2 kW, about 0.92 kWh.
+    """
+    entry = MockConfigEntry(
+        domain="integration",
+        title="Charged energy",
+        options={
+            "source": POWER,
+            "method": "trapezoidal",
+            "round": 3,
+            "unit_time": "h",
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    [energy] = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+
+    for sec in range(1005, 1605, 5):  # 10 idle minutes
+        freezer.tick(timedelta(seconds=5))
+        await receive(charging_station, REPORT_2, Sec=sec)
+        await receive(charging_station, REPORT_3, Sec=sec)
+        await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=0.1))
+    await receive(charging_station, REPORT_3_CHARGING, Sec=1605)
+    await hass.async_block_till_done()
+
+    assert float(hass.states.get(energy.entity_id).state) < 0.01
 
 
 async def test_attribute_changes_are_written(
