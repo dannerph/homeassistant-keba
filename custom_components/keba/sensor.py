@@ -23,7 +23,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, KEBA_CONNECTION
@@ -285,7 +285,8 @@ class KebaSensor(KebaBaseEntity, SensorEntity):
         """Return the state attributes of the binary sensor."""
         return self._attributes
 
-    async def async_update(self) -> None:
+    @callback
+    def _async_update_attrs(self) -> None:
         """Get latest cached states from the device."""
         self._attr_native_value = self._charging_station.get_value(
             self.entity_description.key

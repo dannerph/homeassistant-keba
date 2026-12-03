@@ -6,7 +6,7 @@ from keba_kecontact.connection import KebaKeContact
 from homeassistant.components.number import NumberEntity, NumberEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, UnitOfElectricCurrent
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, KEBA_CONNECTION
@@ -46,7 +46,8 @@ class KebaNumber(KebaBaseEntity, NumberEntity):
         """Initialize the number entity."""
         super().__init__(charging_station, description)
 
-    async def async_update(self) -> None:
+    @callback
+    def _async_update_attrs(self) -> None:
         """Update the number with latest cached states from the device."""
         value = self._charging_station.get_value("Curr HW")
         if value is not None:

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 from keba_kecontact.charging_station import ChargingStation
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity, EntityDescription
 
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class KebaBaseEntity(Entity):
@@ -39,9 +45,54 @@ class KebaBaseEntity(Entity):
             configuration_url=cs_info.webconfigurl,
         )
 
-    def update_callback(self, *args) -> None:
-        """Schedule a state update."""
-        self.schedule_update_ha_state(True)
+        # What was last written to the state machine by update_callback
+        self._written_state: tuple[Any, ...] | None = None
+
+    @callback
+    def _async_update_attrs(self) -> None:
+        """Update the entity from the cached charging station data.
+
+        Entities that show charging station data override this.
+        """
+
+    async def async_update(self) -> None:
+        """Get latest cached states from the device."""
+        self._async_update_attrs()
+
+    @callback
+    def _async_state_snapshot(self) -> tuple[Any, ...]:
+        """Return the parts of the entity that end up in the state machine."""
+        state = self.state
+        extra_state_attributes = self.extra_state_attributes
+        return (
+            # 16 and 16.0 are equal, but are written as different states
+            type(state),
+            state,
+            self.capability_attributes,
+            self.state_attributes,
+            # Copy, as entities may change their attribute dict in place
+            dict(extra_state_attributes)
+            if extra_state_attributes is not None
+            else None,
+        )
+
+    @callback
+    def update_callback(self, *args: Any) -> None:
+        """Write the state if the received data changed it.
+
+        Called by keba_kecontact in the event loop for every datagram of the
+        charging station.
+        """
+        try:
+            self._async_update_attrs()
+            snapshot = self._async_state_snapshot()
+            if snapshot == self._written_state:
+                return
+            self.async_write_ha_state()
+            self._written_state = snapshot
+        except Exception:
+            # Do not stop the remaining callbacks of the charging station
+            _LOGGER.exception("Update for %s fails", self.entity_id)
 
     async def async_added_to_hass(self) -> None:
         """Add callback after being added to hass.

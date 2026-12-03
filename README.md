@@ -8,6 +8,15 @@ This custom component integrates Keba charging stations into Home Assistant. The
 
 Copy content of custom_components to your local custom_components folder and add it via config flow.
 
+## Development
+
+Install the test requirements and run the tests (Python 3.14):
+
+```bash
+pip install -r requirements_test.txt
+pytest
+```
+
 ## Support Development
 
 ### Paypal
