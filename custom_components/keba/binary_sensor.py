@@ -13,7 +13,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, KEBA_CONNECTION
@@ -111,7 +111,8 @@ class KebaBinarySensor(KebaBaseEntity, BinarySensorEntity):
         """Return the state attributes of the binary sensor."""
         return self._attributes
 
-    async def async_update(self) -> None:
+    @callback
+    def _async_update_attrs(self) -> None:
         """Get latest cached states from the device."""
         key = self.entity_description.key
         self._attr_is_on = self._charging_station.get_value(key)

@@ -1,0 +1,2 @@
+pytest-homeassistant==2026.12.0
+keba-kecontact==4.3.1

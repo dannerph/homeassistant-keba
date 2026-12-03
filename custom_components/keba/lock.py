@@ -8,7 +8,7 @@ from keba_kecontact.connection import KebaKeContact
 from homeassistant.components.lock import LockEntity, LockEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_RFID, CONF_RFID_CLASS, DOMAIN, KEBA_CONNECTION
@@ -51,7 +51,8 @@ class KebaLock(KebaBaseEntity, LockEntity):
         super().__init__(charging_station, description)
         self._additional_args = additional_args if additional_args is not None else {}
 
-    async def async_update(self) -> None:
+    @callback
+    def _async_update_attrs(self) -> None:
         """Get latest cached states from the device."""
         self._attr_is_locked = (
             self._charging_station.get_value(self.entity_description.key) == 1
